@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CRR 二元樹選擇權評價｜學號 11・周</title>
+<style>
+  :root{--grid:#d4d4d4;--head:#f3f3f3;--btn:#5b9bd5;--btn-d:#41719c;}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:"Microsoft JhengHei","PingFang TC","Noto Sans TC",Calibri,sans-serif;background:#fafafa;color:#222}
+  header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;
+         padding:14px 22px;background:#217346;color:#fff}
+  header h1{margin:0;font-size:20px;font-weight:600}
+  .badge{background:#fff;color:#217346;border-radius:6px;padding:6px 14px;font-weight:700;font-size:16px}
+  main{padding:18px 22px}
+  .wrap{overflow:auto;border:1px solid var(--grid);background:#fff;max-width:100%}
+  table{border-collapse:collapse;font-size:15px}
+  th,td{border:1px solid var(--grid);height:30px;padding:0 6px;white-space:nowrap}
+  th{background:var(--head);color:#555;font-weight:normal;text-align:center;position:sticky;top:0;z-index:1}
+  th.rowh{position:sticky;left:0;z-index:2;width:38px}
+  thead th:first-child{left:0;z-index:3}
+  td{min-width:96px;text-align:right}
+  td.label{text-align:left}
+  td.colB{min-width:96px;padding:0}
+  td.colB input{width:100%;height:28px;border:0;padding:0 6px;font:inherit;text-align:right;background:#fffbe6}
+  td.colB input.txt{text-align:left}
+  td.colB input:focus{outline:2px solid #217346}
+  td.out{font-weight:700;background:#e2efda}
+  .btns{display:flex;gap:40px;margin:22px 0 6px 60px;flex-wrap:wrap}
+  button{background:var(--btn);color:#fff;border:1px solid var(--btn-d);border-radius:10px;
+         width:200px;height:78px;font-size:17px;text-align:left;padding:0 16px;cursor:pointer;
+         font-family:inherit;box-shadow:0 2px 4px rgba(0,0,0,.15)}
+  button:hover{background:#4a8bc6}
+  button:active{transform:translateY(1px)}
+  .msg{margin:10px 0 0 60px;color:#c00;min-height:20px}
+  .note{color:#666;font-size:13px;margin-top:6px}
+</style>
+</head>
+<body>
+<header>
+  <h1>選擇權二元樹（CRR）評價</h1>
+  <span class="badge">學號後兩碼：11　姓氏：周</span>
+</header>
+<main>
+  <div class="wrap"><table id="sheet"></table></div>
+
+  <div class="btns">
+    <button id="btnClear" type="button">清除樹</button>
+    <button id="btnCalc" type="button">計算選擇權</button>
+  </div>
+  <div class="msg" id="msg"></div>
+  <div class="note">B1–B8 為輸入欄（黃底，可直接修改）。OpType：C＝買權、P＝賣權；ExType：A＝美式、E＝歐式。</div>
+</main>
+
+<script>
+/* ---------- 工作表模擬 ---------- */
+const BASE_ROWS = 20, BASE_COLS = 11;            // A..K，與截圖相同
+const labels = ["Spot","K","T","r","VoL","n","OpType","ExType","選擇權價值="];
+const defaults = [70,80,1,0.02,0.2,5,"P","A"];
+let cells = {};                                  // key "r,c" -> 值（1-based，與 VBA Cells 相同）
+
+function colName(c){let s="";while(c>0){const m=(c-1)%26;s=String.fromCharCode(65+m)+s;c=Math.floor((c-1)/26);}return s;}
+
+// 模擬 Excel「通用」格式在預設欄寬下的顯示（約 8 位有效字元）
+function fmt(v){
+  if(typeof v!=="number") return v;
+  if(Number.isInteger(v)) return String(v);
+  const intDigits = Math.max(1, String(Math.floor(Math.abs(v))).length);
+  const dec = Math.max(0, 7 - intDigits);
+  return String(parseFloat(v.toFixed(dec)));
+}
+
+// Cells(r,c) 讀取：B1–B8 讀輸入框
+function getCell(r,c){
+  if(c===2 && r>=1 && r<=8){
+    const raw = document.getElementById("in"+r).value.trim();
+    if(r>=7) return raw;                          // OpType / ExType 為字串
+    return raw===""?0:Number(raw);
+  }
+  return cells[r+","+c];
+}
+function setCell(r,c,v){ cells[r+","+c]=v; }
+
+function render(){
+  // 依實際寫入範圍自動擴充表格（n 較大時 VBA 也會寫到 M 欄之外）
+  let maxR=BASE_ROWS, maxC=BASE_COLS;
+  for(const k in cells){const [r,c]=k.split(",").map(Number); if(r>maxR)maxR=r; if(c>maxC)maxC=c;}
+  const saved = {};
+  for(let r=1;r<=8;r++){const el=document.getElementById("in"+r); saved[r]= el?el.value:defaults[r-1];}
+
+  let h="<thead><tr><th class='rowh'></th>";
+  for(let c=1;c<=maxC;c++) h+=`<th>${colName(c)}</th>`;
+  h+="</tr></thead><tbody>";
+  for(let r=1;r<=maxR;r++){
+    h+=`<tr><th class="rowh">${r}</th>`;
+    for(let c=1;c<=maxC;c++){
+      if(c===1){ h+=`<td class="label">${labels[r-1]??""}</td>`; continue; }
+      if(c===2 && r<=8){
+        const txt = r>=7 ? " txt" : "";
+        h+=`<td class="colB"><input id="in${r}" class="${txt.trim()}" value="${saved[r]}" aria-label="${labels[r-1]}"></td>`;
+        continue;
+      }
+      const v = cells[r+","+c];
+      const cls = (r===9&&c===2) ? "out" : (typeof v==="string" ? "label" : "");
+      h+=`<td class="${cls}">${v===undefined?"":fmt(v)}</td>`;
+    }
+    h+="</tr>";
+  }
+  document.getElementById("sheet").innerHTML = h+"</tbody>";
+}
+
+/* ---------- 巨集：清除樹 ---------- */
+// VBA: Range("d1:m18").ClearContents
+function ClearTree(){
+  for(let r=1;r<=18;r++) for(let c=4;c<=13;c++) delete cells[r+","+c];
+  document.getElementById("msg").textContent="";
+  render();
+}
+
+/* ---------- 巨集：計算選擇權 ---------- */
+function CRRTree(){
+  const msg = document.getElementById("msg"); msg.textContent="";
+  const Spot=getCell(1,2), K=getCell(2,2), T=getCell(3,2), rf=getCell(4,2),
+        vol=getCell(5,2), n=getCell(6,2), OpType=getCell(7,2), ExType=getCell(8,2);
+
+  if(![Spot,K,T,rf,vol,n].every(Number.isFinite) || !Number.isInteger(n) || n<1){
+    msg.textContent="輸入錯誤：B1–B5 需為數字，n（B6）需為正整數。"; return;
+  }
+
+  const dt = T/n;
+  const u = Math.exp(vol*Math.sqrt(dt));
+  const d = 1/u;
+  const p = (Math.exp(rf*dt)-d)/(u-d);
+
+  // 價格樹
+  const S = Array.from({length:n+1},()=>new Array(n+2).fill(0));
+  setCell(1,4,"價格樹");
+  setCell(1,5,Spot);
+  S[0][1]=Spot;
+  for(let t=1;t<=n;t++){
+    for(let j=1;j<=t+1;j++){
+      S[t][j] = Spot*Math.pow(u,t-j+1)*Math.pow(d,j-1);
+      setCell(j,5+t,S[t][j]);
+    }
+  }
+
+  // 到期報酬
+  const Op = Array.from({length:n+1},()=>new Array(n+2).fill(0));
+  for(let j=1;j<=n+1;j++){
+    switch(OpType){
+      case "C": Op[n][j]=Math.max(S[n][j]-K,0); break;
+      case "P": Op[n][j]=Math.max(K-S[n][j],0); break;
+    }
+  }
+
+  // 往回推
+  setCell(10,4,"選擇權樹");
+  const disc = Math.exp(-rf*dt);
+  for(let t=n-1;t>=0;t--){
+    for(let j=1;j<=t+1;j++){
+      switch(ExType){
+        case "A":
+          if(OpType==="C"){
+            Op[t][j]=Math.max(S[t][j]-K, disc*(p*Op[t+1][j]+(1-p)*Op[t+1][j+1]));
+            setCell(9+j,5+t,Op[t][j]);
+          }else if(OpType==="P"){
+            Op[t][j]=Math.max(K-S[t][j], disc*(p*Op[t+1][j]+(1-p)*Op[t+1][j+1]));
+            setCell(9+j,5+t,Op[t][j]);
+          }
+          break;
+        case "E":
+          Op[t][j]=disc*(p*Op[t+1][j]+(1-p)*Op[t+1][j+1]);
+          setCell(9+j,5+t,Op[t][j]);
+          break;
+      }
+    }
+  }
+  setCell(9,2,Op[0][1]);
+
+  if(OpType!=="C" && OpType!=="P") msg.textContent="提醒：OpType 需為大寫 C 或 P。";
+  else if(ExType!=="A" && ExType!=="E") msg.textContent="提醒：ExType 需為大寫 A 或 E。";
+  else if(!(p>0 && p<1)) msg.textContent=`提醒：風險中立機率 p = ${p.toFixed(4)} 不在 (0,1)，參數違反無套利條件。`;
+  render();
+}
+
+document.getElementById("btnClear").addEventListener("click", ClearTree);
+document.getElementById("btnCalc").addEventListener("click", CRRTree);
+render();
+</script>
+</body>
+</html>
